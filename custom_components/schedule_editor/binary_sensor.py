@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 import logging
 from typing import Any
 
@@ -13,6 +14,7 @@ from homeassistant.helpers import entity_registry as er
 from homeassistant.helpers.dispatcher import async_dispatcher_connect
 from homeassistant.helpers.entity_platform import AddEntitiesCallback
 from homeassistant.helpers.event import (
+    async_call_later,
     async_track_point_in_time,
     async_track_state_change_event,
     async_track_state_report_event,
@@ -20,7 +22,6 @@ from homeassistant.helpers.event import (
 from homeassistant.util import dt as dt_util
 
 from .const import SCHEDULE_DOMAIN, SIGNAL_CONFIG_CHANGED
-from .dashboard import async_dashboard_changed
 from .editable import editable_entries
 from .schedule_backend import ScheduleBackendError, async_get_configs
 from .week import build_week, next_boundary, weekday_names
@@ -42,7 +43,6 @@ async def async_setup_entry(
             _LOGGER.warning("Cannot read schedules: %s", err)
             return
 
-        before = set(known)
         wanted = {
             source.unique_id: source
             for source in editable_entries(hass)
@@ -62,22 +62,43 @@ async def async_setup_entry(
         known.update(mirror.unique_id for mirror in new)
         if new:
             async_add_entities(new)
-        if known != before:
-            async_dashboard_changed(hass)
+
+    lock = asyncio.Lock()
+    cancel_pending: CALLBACK_TYPE | None = None
+
+    async def _async_reconcile_locked() -> None:
+        async with lock:
+            await _async_reconcile()
+
+    @callback
+    def _run_pending(_now: Any) -> None:
+        nonlocal cancel_pending
+        cancel_pending = None
+        hass.async_create_task(_async_reconcile_locked())
+
+    @callback
+    def _cancel_pending() -> None:
+        if cancel_pending is not None:
+            cancel_pending()
 
     @callback
     def _on_registry_update(event: Event) -> None:
+        nonlocal cancel_pending
         data = event.data
         if not data["entity_id"].startswith(f"{SCHEDULE_DOMAIN}."):
             return
         if data["action"] == "update" and "labels" not in data.get("changes", {}):
             return
-        hass.async_create_task(_async_reconcile())
+        # One UI save can fire several registry events: bundle them into one run.
+        if cancel_pending is not None:
+            cancel_pending()
+        cancel_pending = async_call_later(hass, 1, _run_pending)
 
     entry.async_on_unload(
         hass.bus.async_listen(er.EVENT_ENTITY_REGISTRY_UPDATED, _on_registry_update)
     )
-    await _async_reconcile()
+    entry.async_on_unload(_cancel_pending)
+    await _async_reconcile_locked()
 
 
 class ScheduleMirror(BinarySensorEntity):
