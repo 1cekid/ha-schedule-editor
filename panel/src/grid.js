@@ -211,3 +211,31 @@ export function relocateBlock(days, fromDay, id, toDay, from, to) {
     return day;
   });
 }
+
+// ------------------------------------------------------------- now ----
+
+const WEEKDAY_INDEX = { Mon: 0, Tue: 1, Wed: 2, Thu: 3, Fri: 4, Sat: 5, Sun: 6 };
+
+/**
+ * Day index (0 = Monday) and minute of the day of `date` in `timeZone`
+ * (an IANA name; the browser's zone if empty or unknown).
+ */
+export function weekPosition(date, timeZone) {
+  let parts;
+  try {
+    parts = new Intl.DateTimeFormat("en-US", {
+      timeZone: timeZone || undefined,
+      weekday: "short",
+      hour: "2-digit",
+      minute: "2-digit",
+      hourCycle: "h23",
+    }).formatToParts(date);
+  } catch {
+    return weekPosition(date, undefined);
+  }
+  const get = (type) => parts.find((p) => p.type === type)?.value;
+  return {
+    day: WEEKDAY_INDEX[get("weekday")],
+    minute: (Number(get("hour")) % 24) * 60 + Number(get("minute")),
+  };
+}

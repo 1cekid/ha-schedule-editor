@@ -35,6 +35,7 @@ export class ScheduleEditorCard extends LitElement {
     _sheet: { state: true },
     _saving: { state: true },
     _toast: { state: true },
+    _now: { state: true },
   };
 
   constructor() {
@@ -54,6 +55,7 @@ export class ScheduleEditorCard extends LitElement {
     this._sheet = null;
     this._saving = false;
     this._toast = "";
+    this._now = new Date();
     this._sheetOpenedAt = 0;
 
     this._loadStarted = false;
@@ -119,6 +121,8 @@ export class ScheduleEditorCard extends LitElement {
     super.connectedCallback();
     window.addEventListener("keydown", this._onKey);
     window.addEventListener("beforeunload", this._onBeforeUnload);
+    this._now = new Date();
+    this._clock = setInterval(() => (this._now = new Date()), 30000);
     if (this._hass && this._config && !this._loadStarted) this._load();
     else if (this._days) this._scrolled = false;
   }
@@ -128,6 +132,7 @@ export class ScheduleEditorCard extends LitElement {
     window.removeEventListener("keydown", this._onKey);
     window.removeEventListener("beforeunload", this._onBeforeUnload);
     this._storeDraft();
+    clearInterval(this._clock);
     cancelAnimationFrame(this._raf);
     this._gesture?.destroy();
     this._gesture = null;
@@ -485,7 +490,13 @@ export class ScheduleEditorCard extends LitElement {
     if (grid && !this._scrolled) {
       const scroller = this.renderRoot.querySelector(".scroller");
       if (scroller) {
-        scroller.scrollTop = G.minuteToPx(6 * 60, this._slotH);
+        // Start at 06:00, unless the current time would then be out of view.
+        const slotH = this._slotH;
+        const nowPx = G.minuteToPx(G.weekPosition(this._now, this._hass?.config?.time_zone).minute, slotH);
+        let top = G.minuteToPx(6 * 60, slotH);
+        const visible = scroller.clientHeight - (this.renderRoot.querySelector(".head")?.offsetHeight || 0);
+        if (nowPx < top || nowPx > top + visible - slotH) top = Math.max(0, nowPx - visible / 3);
+        scroller.scrollTop = top;
         this._scrolled = true;
       }
     }
@@ -560,7 +571,9 @@ export class ScheduleEditorCard extends LitElement {
 
   _renderEditor() {
     const slotH = this._slotH;
-    const today = (new Date().getDay() + 6) % 7;
+    // Schedules run on the server clock, so "now" is shown in its time zone.
+    const now = G.weekPosition(this._now, this._hass?.config?.time_zone);
+    const today = now.day;
     const names = [0, 1, 2, 3, 4, 5, 6].map(
       (i) => html`<span class="long">${this._dayName(i, "long")}</span
         ><span class="short">${this._dayName(i, "short")}</span>`
@@ -580,6 +593,9 @@ export class ScheduleEditorCard extends LitElement {
           ${this._days.map(
             (blocks, d) => html`<div class="col ${d === today ? "today" : ""}">
               ${blocks.map((b) => this._renderBlock(b))}
+              ${d === today
+                ? html`<div class="now" style="top:${G.minuteToPx(now.minute, slotH)}px"></div>`
+                : nothing}
               ${this._ghost && this._ghost.day === d ? this._renderGhost(this._ghost) : nothing}
             </div>`
           )}
@@ -836,6 +852,27 @@ export class ScheduleEditorCard extends LitElement {
     }
     .col.today {
       background: color-mix(in srgb, var(--primary-color) 7%, transparent);
+    }
+    /* current time */
+    .now {
+      position: absolute;
+      left: 0;
+      right: 0;
+      z-index: 1;
+      height: 2px;
+      margin-top: -1px;
+      background: var(--error-color, #db4437);
+      pointer-events: none;
+    }
+    .now::before {
+      content: "";
+      position: absolute;
+      left: -5px;
+      top: -4px;
+      width: 10px;
+      height: 10px;
+      border-radius: 50%;
+      background: var(--error-color, #db4437);
     }
     .block {
       position: absolute;
