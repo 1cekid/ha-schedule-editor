@@ -118,3 +118,11 @@ test("edits are immutable and keep days sorted", () => {
   assert.equal(G.removeBlock(moved, 2, id)[2].length, 0);
   assert.equal(G.updateBlock(moved, 2, id, 610, 650)[2][0].from, 610);
 });
+
+test("weekPosition uses the given time zone", () => {
+  // Monday 2026-11-30 23:30 UTC = Tuesday 00:30 in Berlin
+  const date = new Date(Date.UTC(2026, 10, 30, 23, 30));
+  assert.deepEqual(G.weekPosition(date, "UTC"), { day: 0, minute: 23 * 60 + 30 });
+  assert.deepEqual(G.weekPosition(date, "Europe/Berlin"), { day: 1, minute: 30 });
+  assert.deepEqual(G.weekPosition(date, "Not/AZone"), G.weekPosition(date, undefined));
+});
